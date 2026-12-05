@@ -1,14 +1,15 @@
 package com.tosan.client.redis.configuration;
 
-import com.tosan.client.redis.configuration.redisson.TedissonProperties;
-import com.tosan.client.redis.configuration.redisson.TedissonPropertiesCustomizer;
+import com.tosan.client.redis.configuration.redisson.*;
 import com.tosan.client.redis.exception.TedissonException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
+import org.redisson.client.FailedConnectionDetector;
 import org.redisson.config.*;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -23,31 +24,63 @@ public class RedissonClientFactory {
     private static final String REDIS_PROTOCOL_PREFIX = "redis://";
     private static final String REDISS_PROTOCOL_PREFIX = "rediss://";
     private final TedissonProperties tedissonProperties;
+    private final List<TedissonPropertiesCustomizer> customizers;
     private RedissonClient redisClient;
-    private List<TedissonPropertiesCustomizer> customizers;
 
     public RedissonClientFactory(TedissonProperties tedissonProperties, List<TedissonPropertiesCustomizer> customizers) throws TedissonException {
+        this(tedissonProperties, customizers, true);
+    }
+
+    RedissonClientFactory(TedissonProperties tedissonProperties, List<TedissonPropertiesCustomizer> customizers, boolean connect) throws TedissonException {
         this.tedissonProperties = tedissonProperties;
         this.customizers = customizers;
-        createInstance();
+        if (connect) {
+            createInstance();
+        }
+    }
+
+    Config createBaseConfig() {
+        Config config = createModeConfig();
+        applyGlobalSettings(config);
+        return config;
+    }
+
+    void applyGlobalSettings(Config config) {
+        RedisProperties redis = tedissonProperties.getRedis();
+        config.setThreads(redis.getThreads());
+        config.setNettyThreads(redis.getNettyThreads());
+        config.setTransportMode(redis.getTransportMode());
+        config.setUsername(redis.getUsername());
+        config.setPassword(redis.getPassword());
+        config.setTcpKeepAlive(orDefault(redis.getKeepAlive(), false));
+        config.setTcpNoDelay(redis.isTcpNoDelay());
+        if (isSslEnabled()) {
+            config.setSslVerificationMode(resolveSslVerificationMode(redis));
+            config.setSslKeystore(redis.getSslKeystore());
+            config.setSslKeystorePassword(redis.getSslKeystorePassword());
+            config.setSslTruststore(redis.getSslTruststore());
+            config.setSslTruststorePassword(redis.getSslTruststorePassword());
+            config.setSslProtocols(redis.getSslProtocols());
+            config.setSslProvider(redis.getSslProvider());
+        }
+    }
+
+    private Config createModeConfig() {
+        if (tedissonProperties.getRedis().getConnectionType() == null) {
+            return getSingleNodeRedissonConfig();
+        }
+        return switch (tedissonProperties.getRedis().getConnectionType()) {
+            case SINGLE_NODE -> getSingleNodeRedissonConfig();
+            case CLUSTER -> getClusterRedissonConfig();
+            case SENTINEL -> getSentinelRedissonConfig();
+            case MASTER_SLAVE -> getMasterSlaveRedissonConfig();
+            case REPLICATED -> getReplicatedRedissonConfig();
+        };
     }
 
     private void createInstance() throws TedissonException {
-        Config config;
-        if (tedissonProperties.getRedis().getConnectionType() == null) {
-            config = getSingleNodeRedissonConfig();
-        } else {
-            config = switch (tedissonProperties.getRedis().getConnectionType()) {
-                case SINGLE_NODE -> getSingleNodeRedissonConfig();
-                case CLUSTER -> getClusterRedissonConfig();
-                case SENTINEL -> getSentinelRedissonConfig();
-                case MASTER_SLAVE -> getMasterSlaveRedissonConfig();
-                case REPLICATED -> getReplicatedRedissonConfig();
-            };
-        }
+        Config config = createBaseConfig();
         try {
-            config.setThreads(tedissonProperties.getRedis().getThreads());
-            config.setNettyThreads(tedissonProperties.getRedis().getNettyThreads());
             if (CollectionUtils.isNotEmpty(customizers)) {
                 for (TedissonPropertiesCustomizer customizer : customizers) {
                     customizer.customize(config);
@@ -64,236 +97,136 @@ public class RedissonClientFactory {
         return redisClient;
     }
 
-    @SuppressWarnings("unchecked")
-    private <T> T getSSLConfig(BaseConfig baseConfig) {
-        return (T) baseConfig.setSslEnableEndpointIdentification(tedissonProperties.getRedis().getSslEnableEndpointIdentification())
-                .setSslKeystore(tedissonProperties.getRedis().getSslKeystore())
-                .setSslKeystorePassword(tedissonProperties.getRedis().getSslKeystorePassword())
-                .setSslTruststorePassword(tedissonProperties.getRedis().getSslTruststorePassword())
-                .setSslTruststore(tedissonProperties.getRedis().getSslTruststore())
-                .setSslProtocols(tedissonProperties.getRedis().getSslProtocols())
-                .setSslProvider(tedissonProperties.getRedis().getSslProvider());
-    }
-
     private Config getSingleNodeRedissonConfig() {
         Config config = new Config();
         SingleServerConfig singleServerConfig = config.useSingleServer();
-        if (tedissonProperties.getRedis().getSslEnable() != null && tedissonProperties.getRedis().getSslEnable()) {
-            singleServerConfig = getSSLConfig(singleServerConfig);
-        }
-        singleServerConfig.setUsername(tedissonProperties.getRedis().getUsername())
-                .setPassword(tedissonProperties.getRedis().getPassword())
-                .setConnectTimeout(orDefault(tedissonProperties.getRedis().getConnectTimeout(), 1000))
-                .setPingConnectionInterval(orDefault(tedissonProperties.getRedis().getPingConnectionInterval(), 10000))
-                .setSubscriptionsPerConnection(orDefault(tedissonProperties.getRedis().getSubscriptionsPerConnection(), 5))
-                .setTimeout(orDefault(tedissonProperties.getRedis().getTimeout(), 3000))
-                .setRetryAttempts(orDefault(tedissonProperties.getRedis().getRetryAttempts(), 3))
-                .setRetryInterval(orDefault(tedissonProperties.getRedis().getRetryInterval(), 1500))
-                .setKeepAlive(orDefault(tedissonProperties.getRedis().getKeepAlive(), false))
-                .setIdleConnectionTimeout(orDefault(tedissonProperties.getRedis().getIdleConnectionTimeout(), 1000))
-                .setTcpNoDelay(tedissonProperties.getRedis().isTcpNoDelay())
-
-
-                .setAddress(convertAddress(tedissonProperties.getRedis().getSingleServer().getAddress()))
-                .setDatabase(tedissonProperties.getRedis().getSingleServer().getDatabase())
-                .setConnectionMinimumIdleSize(tedissonProperties.getRedis().getSingleServer().getConnectionMinimumIdleSize())
-                .setConnectionPoolSize(tedissonProperties.getRedis().getSingleServer().getConnectionPoolSize())
-                .setSubscriptionConnectionMinimumIdleSize(tedissonProperties.getRedis().getSingleServer().getSubscriptionConnectionMinimumIdleSize())
-                .setSubscriptionConnectionPoolSize(tedissonProperties.getRedis().getSingleServer().getSubscriptionConnectionPoolSize())
-                .setDnsMonitoringInterval(tedissonProperties.getRedis().getSingleServer().getDnsMonitoringInterval());
+        applyCommonSettings(singleServerConfig);
+        SingleServerProperties single = tedissonProperties.getRedis().getSingleServer();
+        singleServerConfig.setAddress(convertAddress(single.getAddress()))
+                .setDatabase(single.getDatabase())
+                .setConnectionMinimumIdleSize(single.getConnectionMinimumIdleSize())
+                .setConnectionPoolSize(single.getConnectionPoolSize())
+                .setSubscriptionConnectionMinimumIdleSize(single.getSubscriptionConnectionMinimumIdleSize())
+                .setSubscriptionConnectionPoolSize(single.getSubscriptionConnectionPoolSize())
+                .setDnsMonitoringInterval(single.getDnsMonitoringInterval());
         return config;
     }
 
     private Config getMasterSlaveRedissonConfig() {
         Config config = new Config();
         MasterSlaveServersConfig masterSlaveServersConfig = config.useMasterSlaveServers();
-        if (tedissonProperties.getRedis().getSslEnable() != null && tedissonProperties.getRedis().getSslEnable()) {
-            masterSlaveServersConfig = getSSLConfig(masterSlaveServersConfig);
-        }
-        masterSlaveServersConfig.setUsername(tedissonProperties.getRedis().getUsername())
-                .setPassword(tedissonProperties.getRedis().getPassword())
-                .setConnectTimeout(orDefault(tedissonProperties.getRedis().getConnectTimeout(), 1000))
-                .setPingConnectionInterval(orDefault(tedissonProperties.getRedis().getPingConnectionInterval(), 10000))
-                .setSubscriptionsPerConnection(orDefault(tedissonProperties.getRedis().getSubscriptionsPerConnection(), 5))
-                .setTimeout(orDefault(tedissonProperties.getRedis().getTimeout(), 3000))
-                .setRetryAttempts(orDefault(tedissonProperties.getRedis().getRetryAttempts(), 3))
-                .setRetryInterval(orDefault(tedissonProperties.getRedis().getRetryInterval(), 1500))
-                .setKeepAlive(orDefault(tedissonProperties.getRedis().getKeepAlive(), false))
-                .setIdleConnectionTimeout(orDefault(tedissonProperties.getRedis().getIdleConnectionTimeout(), 1000))
-                .setTcpNoDelay(tedissonProperties.getRedis().isTcpNoDelay())
-                .setSslEnableEndpointIdentification(tedissonProperties.getRedis().getSslEnableEndpointIdentification())
-                .setSslKeystore(tedissonProperties.getRedis().getSslKeystore())
-                .setSslKeystorePassword(tedissonProperties.getRedis().getSslKeystorePassword())
-                .setSslTruststorePassword(tedissonProperties.getRedis().getSslTruststorePassword())
-                .setSslTruststore(tedissonProperties.getRedis().getSslTruststore())
-                .setSslProtocols(tedissonProperties.getRedis().getSslProtocols())
-                .setSslProvider(tedissonProperties.getRedis().getSslProvider())
-
-                .setMasterAddress(convertAddress(tedissonProperties.getRedis().getMasterSlaveServers().getMasterAddress()))
-                .setDatabase(tedissonProperties.getRedis().getMasterSlaveServers().getDatabase())
-                .setSubscriptionConnectionMinimumIdleSize(tedissonProperties.getRedis().getMasterSlaveServers().getSubscriptionConnectionMinimumIdleSize())
-                .setSubscriptionConnectionPoolSize(tedissonProperties.getRedis().getMasterSlaveServers().getSubscriptionConnectionPoolSize())
-
-                .setSlaveConnectionMinimumIdleSize(tedissonProperties.getRedis().getMasterSlaveServers().getSlaveConnectionMinimumIdleSize())
-                .setSlaveConnectionPoolSize(tedissonProperties.getRedis().getMasterSlaveServers().getSlaveConnectionPoolSize())
-                .setFailedSlaveReconnectionInterval(tedissonProperties.getRedis().getMasterSlaveServers().getFailedSlaveReconnectionInterval())
-                .setFailedSlaveCheckInterval(tedissonProperties.getRedis().getMasterSlaveServers().getFailedSlaveCheckInterval())
-                .setMasterConnectionMinimumIdleSize(tedissonProperties.getRedis().getMasterSlaveServers().getMasterConnectionMinimumIdleSize())
-                .setMasterConnectionPoolSize(tedissonProperties.getRedis().getMasterSlaveServers().getMasterConnectionPoolSize())
-                .setReadMode(tedissonProperties.getRedis().getMasterSlaveServers().getReadMode())
-                .setSubscriptionMode(tedissonProperties.getRedis().getMasterSlaveServers().getSubscriptionMode())
-                .setSubscriptionConnectionMinimumIdleSize(tedissonProperties.getRedis().getMasterSlaveServers().getSubscriptionConnectionMinimumIdleSize())
-                .setSubscriptionConnectionPoolSize(tedissonProperties.getRedis().getMasterSlaveServers().getSubscriptionConnectionPoolSize())
-                .setDnsMonitoringInterval(tedissonProperties.getRedis().getMasterSlaveServers().getDnsMonitoringInterval())
-
-                .setSlaveAddresses(getConvertedAddresses(tedissonProperties.getRedis().getMasterSlaveServers().getSlaveAddresses()));
+        applyCommonSettings(masterSlaveServersConfig);
+        MasterSlaveServersProperties masterSlave = tedissonProperties.getRedis().getMasterSlaveServers();
+        applyMasterSlaveSettings(masterSlaveServersConfig, masterSlave);
+        masterSlaveServersConfig.setMasterAddress(convertAddress(masterSlave.getMasterAddress()))
+                .setDatabase(masterSlave.getDatabase())
+                .setSlaveAddresses(getConvertedAddresses(masterSlave.getSlaveAddresses()));
         return config;
     }
 
     private Config getSentinelRedissonConfig() {
         Config config = new Config();
         SentinelServersConfig sentinelServersConfig = config.useSentinelServers();
-        if (tedissonProperties.getRedis().getSslEnable() != null && tedissonProperties.getRedis().getSslEnable()) {
-            sentinelServersConfig = getSSLConfig(sentinelServersConfig);
-        }
-        sentinelServersConfig.setUsername(tedissonProperties.getRedis().getUsername())
-                .setPassword(tedissonProperties.getRedis().getPassword())
-                .setConnectTimeout(orDefault(tedissonProperties.getRedis().getConnectTimeout(), 1000))
-                .setPingConnectionInterval(orDefault(tedissonProperties.getRedis().getPingConnectionInterval(), 10000))
-                .setSubscriptionsPerConnection(orDefault(tedissonProperties.getRedis().getSubscriptionsPerConnection(), 5))
-                .setTimeout(orDefault(tedissonProperties.getRedis().getTimeout(), 3000))
-                .setRetryAttempts(orDefault(tedissonProperties.getRedis().getRetryAttempts(), 3))
-                .setRetryInterval(orDefault(tedissonProperties.getRedis().getRetryInterval(), 1500))
-                .setKeepAlive(orDefault(tedissonProperties.getRedis().getKeepAlive(), false))
-                .setIdleConnectionTimeout(orDefault(tedissonProperties.getRedis().getIdleConnectionTimeout(), 1000))
-                .setTcpNoDelay(tedissonProperties.getRedis().isTcpNoDelay())
-                .setSslEnableEndpointIdentification(tedissonProperties.getRedis().getSslEnableEndpointIdentification())
-                .setSslKeystore(tedissonProperties.getRedis().getSslKeystore())
-                .setSslKeystorePassword(tedissonProperties.getRedis().getSslKeystorePassword())
-                .setSslTruststorePassword(tedissonProperties.getRedis().getSslTruststorePassword())
-                .setSslTruststore(tedissonProperties.getRedis().getSslTruststore())
-                .setSslProtocols(tedissonProperties.getRedis().getSslProtocols())
-                .setSslProvider(tedissonProperties.getRedis().getSslProvider())
-
-                .setNatMapper(tedissonProperties.getRedis().getSentinelServers().getNatMapper())
-                .setMasterName(tedissonProperties.getRedis().getSentinelServers().getMasterName())
-                .setSentinelUsername(tedissonProperties.getRedis().getSentinelServers().getSentinelUsername())
-                .setSentinelPassword(tedissonProperties.getRedis().getSentinelServers().getSentinelPassword())
-                .setDatabase(tedissonProperties.getRedis().getSentinelServers().getDatabase())
-                .setScanInterval(tedissonProperties.getRedis().getSentinelServers().getScanInterval())
-                .setCheckSentinelsList(tedissonProperties.getRedis().getSentinelServers().getCheckSentinelsList())
-                .setCheckSlaveStatusWithSyncing(tedissonProperties.getRedis().getSentinelServers().getCheckSlaveStatusWithSyncing())
-                .setSentinelsDiscovery(tedissonProperties.getRedis().getSentinelServers().getSentinelsDiscovery())
-
-                .setSlaveConnectionMinimumIdleSize(tedissonProperties.getRedis().getSentinelServers().getSlaveConnectionMinimumIdleSize())
-                .setSlaveConnectionPoolSize(tedissonProperties.getRedis().getSentinelServers().getSlaveConnectionPoolSize())
-                .setFailedSlaveReconnectionInterval(tedissonProperties.getRedis().getSentinelServers().getFailedSlaveReconnectionInterval())
-                .setFailedSlaveCheckInterval(tedissonProperties.getRedis().getSentinelServers().getFailedSlaveCheckInterval())
-                .setMasterConnectionMinimumIdleSize(tedissonProperties.getRedis().getSentinelServers().getMasterConnectionMinimumIdleSize())
-                .setMasterConnectionPoolSize(tedissonProperties.getRedis().getSentinelServers().getMasterConnectionPoolSize())
-                .setReadMode(tedissonProperties.getRedis().getSentinelServers().getReadMode())
-                .setSubscriptionMode(tedissonProperties.getRedis().getSentinelServers().getSubscriptionMode())
-                .setSubscriptionConnectionMinimumIdleSize(tedissonProperties.getRedis().getSentinelServers().getSubscriptionConnectionMinimumIdleSize())
-                .setSubscriptionConnectionPoolSize(tedissonProperties.getRedis().getSentinelServers().getSubscriptionConnectionPoolSize())
-                .setDnsMonitoringInterval(tedissonProperties.getRedis().getSentinelServers().getDnsMonitoringInterval())
-
-                .setSentinelAddresses(getConvertedAddresses(tedissonProperties.getRedis().getSentinelServers().getSentinelAddresses()));
+        applyCommonSettings(sentinelServersConfig);
+        SentinelServersProperties sentinel = tedissonProperties.getRedis().getSentinelServers();
+        applyMasterSlaveSettings(sentinelServersConfig, sentinel);
+        sentinelServersConfig.setNatMapper(sentinel.getNatMapper())
+                .setMasterName(sentinel.getMasterName())
+                .setSentinelUsername(sentinel.getSentinelUsername())
+                .setSentinelPassword(sentinel.getSentinelPassword())
+                .setDatabase(sentinel.getDatabase())
+                .setScanInterval(sentinel.getScanInterval())
+                .setCheckSentinelsList(sentinel.getCheckSentinelsList())
+                .setCheckSlaveStatusWithSyncing(sentinel.getCheckSlaveStatusWithSyncing())
+                .setSentinelsDiscovery(sentinel.getSentinelsDiscovery())
+                .setSentinelAddresses(getConvertedAddresses(sentinel.getSentinelAddresses()));
         return config;
     }
 
     private Config getClusterRedissonConfig() {
         Config config = new Config();
         ClusterServersConfig clusterServersConfig = config.useClusterServers();
-        if (tedissonProperties.getRedis().getSslEnable() != null && tedissonProperties.getRedis().getSslEnable()) {
-            clusterServersConfig = getSSLConfig(clusterServersConfig);
-        }
-        clusterServersConfig.setUsername(tedissonProperties.getRedis().getUsername())
-                .setPassword(tedissonProperties.getRedis().getPassword())
-                .setConnectTimeout(orDefault(tedissonProperties.getRedis().getConnectTimeout(), 1000))
-                .setPingConnectionInterval(orDefault(tedissonProperties.getRedis().getPingConnectionInterval(), 10000))
-                .setSubscriptionsPerConnection(orDefault(tedissonProperties.getRedis().getSubscriptionsPerConnection(), 5))
-                .setTimeout(orDefault(tedissonProperties.getRedis().getTimeout(), 3000))
-                .setRetryAttempts(orDefault(tedissonProperties.getRedis().getRetryAttempts(), 3))
-                .setRetryInterval(orDefault(tedissonProperties.getRedis().getRetryInterval(), 1500))
-                .setKeepAlive(orDefault(tedissonProperties.getRedis().getKeepAlive(), false))
-                .setIdleConnectionTimeout(orDefault(tedissonProperties.getRedis().getIdleConnectionTimeout(), 1000))
-                .setTcpNoDelay(tedissonProperties.getRedis().isTcpNoDelay())
-                .setSslEnableEndpointIdentification(tedissonProperties.getRedis().getSslEnableEndpointIdentification())
-                .setSslKeystore(tedissonProperties.getRedis().getSslKeystore())
-                .setSslKeystorePassword(tedissonProperties.getRedis().getSslKeystorePassword())
-                .setSslTruststorePassword(tedissonProperties.getRedis().getSslTruststorePassword())
-                .setSslTruststore(tedissonProperties.getRedis().getSslTruststore())
-                .setSslProtocols(tedissonProperties.getRedis().getSslProtocols())
-                .setSslProvider(tedissonProperties.getRedis().getSslProvider())
-
-                .setNatMapper(tedissonProperties.getRedis().getClusterServers().getNatMapper())
-                .setScanInterval(tedissonProperties.getRedis().getClusterServers().getScanInterval())
-                .setCheckSlotsCoverage(tedissonProperties.getRedis().getClusterServers().getCheckSlotsCoverage())
-
-                .setSlaveConnectionMinimumIdleSize(tedissonProperties.getRedis().getClusterServers().getSlaveConnectionMinimumIdleSize())
-                .setSlaveConnectionPoolSize(tedissonProperties.getRedis().getClusterServers().getSlaveConnectionPoolSize())
-                .setFailedSlaveReconnectionInterval(tedissonProperties.getRedis().getClusterServers().getFailedSlaveReconnectionInterval())
-                .setFailedSlaveCheckInterval(tedissonProperties.getRedis().getClusterServers().getFailedSlaveCheckInterval())
-                .setMasterConnectionMinimumIdleSize(tedissonProperties.getRedis().getClusterServers().getMasterConnectionMinimumIdleSize())
-                .setMasterConnectionPoolSize(tedissonProperties.getRedis().getClusterServers().getMasterConnectionPoolSize())
-                .setReadMode(tedissonProperties.getRedis().getClusterServers().getReadMode())
-                .setSubscriptionMode(tedissonProperties.getRedis().getClusterServers().getSubscriptionMode())
-                .setSubscriptionConnectionMinimumIdleSize(tedissonProperties.getRedis().getClusterServers().getSubscriptionConnectionMinimumIdleSize())
-                .setSubscriptionConnectionPoolSize(tedissonProperties.getRedis().getClusterServers().getSubscriptionConnectionPoolSize())
-                .setDnsMonitoringInterval(tedissonProperties.getRedis().getClusterServers().getDnsMonitoringInterval())
-
-                .setNodeAddresses(getConvertedAddresses(tedissonProperties.getRedis().getClusterServers().getNodeAddresses()));
-
+        applyCommonSettings(clusterServersConfig);
+        ClusterServersProperties cluster = tedissonProperties.getRedis().getClusterServers();
+        applyMasterSlaveSettings(clusterServersConfig, cluster);
+        clusterServersConfig.setNatMapper(cluster.getNatMapper())
+                .setScanInterval(cluster.getScanInterval())
+                .setCheckSlotsCoverage(cluster.getCheckSlotsCoverage())
+                .setNodeAddresses(getConvertedAddresses(cluster.getNodeAddresses()));
         return config;
     }
 
     private Config getReplicatedRedissonConfig() {
         Config config = new Config();
         ReplicatedServersConfig replicatedServersConfig = config.useReplicatedServers();
-        if (tedissonProperties.getRedis().getSslEnable() != null && tedissonProperties.getRedis().getSslEnable()) {
-            replicatedServersConfig = getSSLConfig(replicatedServersConfig);
-        }
-        replicatedServersConfig.setUsername(tedissonProperties.getRedis().getUsername())
-                .setPassword(tedissonProperties.getRedis().getPassword())
-                .setConnectTimeout(orDefault(tedissonProperties.getRedis().getConnectTimeout(), 1000))
-                .setPingConnectionInterval(orDefault(tedissonProperties.getRedis().getPingConnectionInterval(), 10000))
-                .setSubscriptionsPerConnection(orDefault(tedissonProperties.getRedis().getSubscriptionsPerConnection(), 5))
-                .setTimeout(orDefault(tedissonProperties.getRedis().getTimeout(), 3000))
-                .setRetryAttempts(orDefault(tedissonProperties.getRedis().getRetryAttempts(), 3))
-                .setRetryInterval(orDefault(tedissonProperties.getRedis().getRetryInterval(), 1500))
-                .setKeepAlive(orDefault(tedissonProperties.getRedis().getKeepAlive(), false))
-                .setIdleConnectionTimeout(orDefault(tedissonProperties.getRedis().getIdleConnectionTimeout(), 1000))
-                .setTcpNoDelay(tedissonProperties.getRedis().isTcpNoDelay())
-                .setSslEnableEndpointIdentification(tedissonProperties.getRedis().getSslEnableEndpointIdentification())
-                .setSslKeystore(tedissonProperties.getRedis().getSslKeystore())
-                .setSslKeystorePassword(tedissonProperties.getRedis().getSslKeystorePassword())
-                .setSslTruststorePassword(tedissonProperties.getRedis().getSslTruststorePassword())
-                .setSslTruststore(tedissonProperties.getRedis().getSslTruststore())
-                .setSslProtocols(tedissonProperties.getRedis().getSslProtocols())
-                .setSslProvider(tedissonProperties.getRedis().getSslProvider())
-
-                .setScanInterval(tedissonProperties.getRedis().getClusterServers().getScanInterval())
-
-                .setSlaveConnectionMinimumIdleSize(tedissonProperties.getRedis().getReplicatedServers().getSlaveConnectionMinimumIdleSize())
-                .setSlaveConnectionPoolSize(tedissonProperties.getRedis().getReplicatedServers().getSlaveConnectionPoolSize())
-                .setFailedSlaveReconnectionInterval(tedissonProperties.getRedis().getReplicatedServers().getFailedSlaveReconnectionInterval())
-                .setFailedSlaveCheckInterval(tedissonProperties.getRedis().getReplicatedServers().getFailedSlaveCheckInterval())
-                .setMasterConnectionMinimumIdleSize(tedissonProperties.getRedis().getReplicatedServers().getMasterConnectionMinimumIdleSize())
-                .setMasterConnectionPoolSize(tedissonProperties.getRedis().getReplicatedServers().getMasterConnectionPoolSize())
-                .setReadMode(tedissonProperties.getRedis().getReplicatedServers().getReadMode())
-                .setSubscriptionMode(tedissonProperties.getRedis().getReplicatedServers().getSubscriptionMode())
-                .setSubscriptionConnectionMinimumIdleSize(tedissonProperties.getRedis().getReplicatedServers().getSubscriptionConnectionMinimumIdleSize())
-                .setSubscriptionConnectionPoolSize(tedissonProperties.getRedis().getReplicatedServers().getSubscriptionConnectionPoolSize())
-                .setDnsMonitoringInterval(tedissonProperties.getRedis().getReplicatedServers().getDnsMonitoringInterval())
-
-                .setNodeAddresses(getConvertedAddresses(tedissonProperties.getRedis().getReplicatedServers().getNodeAddresses()));
-
+        applyCommonSettings(replicatedServersConfig);
+        ReplicatedServersProperties replicated = tedissonProperties.getRedis().getReplicatedServers();
+        applyMasterSlaveSettings(replicatedServersConfig, replicated);
+        replicatedServersConfig.setScanInterval(replicated.getScanInterval()).setDatabase(replicated.getDatabase())
+                .setNodeAddresses(getConvertedAddresses(replicated.getNodeAddresses()));
         return config;
+    }
+
+    private boolean isSslEnabled() {
+        return Boolean.TRUE.equals(tedissonProperties.getRedis().getSslEnable());
+    }
+
+    private SslVerificationMode resolveSslVerificationMode(RedisProperties redis) {
+        SslVerificationMode mode = redis.getSslVerificationMode();
+        if (mode != null && mode != SslVerificationMode.STRICT) {
+            return mode;
+        }
+        return Boolean.FALSE.equals(redis.getSslEnableEndpointIdentification())
+                ? SslVerificationMode.NONE
+                : SslVerificationMode.STRICT;
+    }
+
+    private void applyCommonSettings(BaseConfig<?> baseConfig) {
+        RedisProperties redis = tedissonProperties.getRedis();
+        baseConfig.setConnectTimeout(orDefault(redis.getConnectTimeout(), 1000));
+        baseConfig.setPingConnectionInterval(orDefault(redis.getPingConnectionInterval(), 10000));
+        baseConfig.setSubscriptionsPerConnection(orDefault(redis.getSubscriptionsPerConnection(), 5));
+        baseConfig.setTimeout(orDefault(redis.getTimeout(), 3000));
+        baseConfig.setRetryAttempts(orDefault(redis.getRetryAttempts(), 3));
+        baseConfig.setRetryDelay(createRetryDelay());
+        baseConfig.setIdleConnectionTimeout(orDefault(redis.getIdleConnectionTimeout(), 1000));
+        baseConfig.setClientName(redis.getClientName());
+    }
+
+    private DelayStrategy createRetryDelay() {
+        RedisProperties redis = tedissonProperties.getRedis();
+        RetryDelayProperties retryDelay = redis.getRetryDelay();
+        Duration legacyDelay = Duration.ofMillis(orDefault(redis.getRetryInterval(), 1500));
+        if (retryDelay == null || retryDelay.getType() == null) {
+            return new ConstantDelay(legacyDelay);
+        }
+        Duration baseDelay = orDefault(retryDelay.getBaseDelay(), Duration.ofSeconds(1));
+        Duration maxDelay = orDefault(retryDelay.getMaxDelay(), Duration.ofSeconds(2));
+        return switch (retryDelay.getType()) {
+            case CONSTANT -> new ConstantDelay(orDefault(retryDelay.getBaseDelay(), legacyDelay));
+            case EQUAL_JITTER -> new EqualJitterDelay(baseDelay, maxDelay);
+            case FULL_JITTER -> new FullJitterDelay(baseDelay, maxDelay);
+            case DECORRELATED_JITTER -> new DecorrelatedJitterDelay(baseDelay, maxDelay);
+        };
+    }
+
+    private void applyMasterSlaveSettings(BaseMasterSlaveServersConfig<?> config, BaseMasterSlaveServersProperties properties) {
+        config.setSlaveConnectionMinimumIdleSize(properties.getSlaveConnectionMinimumIdleSize());
+        config.setSlaveConnectionPoolSize(properties.getSlaveConnectionPoolSize());
+        config.setFailedSlaveReconnectionInterval(properties.getFailedSlaveReconnectionInterval());
+        config.setFailedSlaveNodeDetector(new FailedConnectionDetector(properties.getFailedSlaveCheckInterval()));
+        config.setMasterConnectionMinimumIdleSize(properties.getMasterConnectionMinimumIdleSize());
+        config.setMasterConnectionPoolSize(properties.getMasterConnectionPoolSize());
+        config.setReadMode(properties.getReadMode());
+        config.setSubscriptionMode(properties.getSubscriptionMode());
+        config.setSubscriptionConnectionMinimumIdleSize(properties.getSubscriptionConnectionMinimumIdleSize());
+        config.setSubscriptionConnectionPoolSize(properties.getSubscriptionConnectionPoolSize());
+        config.setDnsMonitoringInterval(properties.getDnsMonitoringInterval());
     }
 
     private String convertAddress(String address) {
         if (!address.startsWith(REDIS_PROTOCOL_PREFIX) && !address.startsWith(REDISS_PROTOCOL_PREFIX)) {
-            if (tedissonProperties.getRedis().getSslEnable() != null && tedissonProperties.getRedis().getSslEnable()) {
+            if (isSslEnabled()) {
                 return REDISS_PROTOCOL_PREFIX + address;
             } else {
                 return REDIS_PROTOCOL_PREFIX + address;

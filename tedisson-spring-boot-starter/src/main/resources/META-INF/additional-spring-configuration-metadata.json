@@ -1,0 +1,18 @@
+{
+  "properties": [
+    {
+      "name": "tedisson.redis.retry-interval",
+      "deprecation": {
+        "replacement": "tedisson.redis.retry-delay.base-delay",
+        "reason": "Redisson replaced retryInterval with retry delay strategies. Still honored when retry-delay is not set."
+      }
+    },
+    {
+      "name": "tedisson.redis.ssl-enable-endpoint-identification",
+      "deprecation": {
+        "replacement": "tedisson.redis.ssl-verification-mode",
+        "reason": "Redisson replaced endpoint identification with an SSL verification mode. Still honored when ssl-verification-mode is not set."
+      }
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import org.springframework.cache.annotation.EnableCaching;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -54,6 +55,8 @@ public class TedissonApplication implements CommandLineRunner {
         //sampleCacheManagerWithRedisConfigAndMessageQueue();
         //sampleLocalCacheManagerWithMessageQueueAndCacheClearing();
         //sampleUsingSpringCacheManager();
+        sampleSmokeTest();
+        //sampleRetryBehaviorWhenRedisIsDown();
     }
 
     private void sampleLocalCacheManager() throws InterruptedException {
@@ -204,5 +207,52 @@ public class TedissonApplication implements CommandLineRunner {
         log.info("address:{}", customerService.getAddress(customer));
         Thread.sleep(6000);
         log.info("address:{}", customerService.getAddress(customer));
+    }
+
+    //Works in every mode: local, redisson or lettuce
+    private void sampleSmokeTest() throws InterruptedException {
+        CacheConfig cacheConfig = new CacheConfig();
+        cacheConfig.setMaxSize(100);
+        cacheManager.createCache("smoke", cacheConfig);
+
+        cacheManager.addItemToCache("smoke", "k1", "v1");
+        check("add and get", Objects.equals("v1", cacheManager.getItemFromCache("smoke", "k1")));
+
+        cacheManager.replaceCacheItem("smoke", "k1", "v2");
+        check("replace", Objects.equals("v2", cacheManager.getItemFromCache("smoke", "k1")));
+
+        cacheManager.removeItemFromCache("smoke", "k1");
+        check("remove", cacheManager.getItemFromCache("smoke", "k1") == null);
+
+        cacheManager.addItemToCache("smoke", "ttl", "v", 3L, 2L, TimeUnit.SECONDS);
+        check("ttl item present after add", Objects.equals("v", cacheManager.getItemFromCache("smoke", "ttl")));
+        Thread.sleep(5000);
+        check("ttl item expired", cacheManager.getItemFromCache("smoke", "ttl") == null);
+    }
+
+    private void sampleRetryBehaviorWhenRedisIsDown() throws InterruptedException {
+        CacheConfig cacheConfig = new CacheConfig();
+        cacheConfig.setMaxSize(100);
+        cacheManager.createCache("retry", cacheConfig);
+        for (int i = 1; i <= 40; i++) {
+            long start = System.currentTimeMillis();
+            String result;
+            try {
+                cacheManager.addItemToCache("retry", "k" + i, "v" + i);
+                result = "OK";
+            } catch (Exception e) {
+                result = "FAILED: " + e.getClass().getSimpleName();
+            }
+            log.info("call {} -> {} in {} ms", i, result, System.currentTimeMillis() - start);
+            Thread.sleep(1000);
+        }
+    }
+
+    private void check(String step, boolean ok) {
+        if (ok) {
+            log.info("PASS - {}", step);
+        } else {
+            log.error("FAIL - {}", step);
+        }
     }
 }
