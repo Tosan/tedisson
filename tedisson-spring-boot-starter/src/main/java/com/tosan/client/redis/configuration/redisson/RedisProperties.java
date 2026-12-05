@@ -7,6 +7,7 @@ import lombok.EqualsAndHashCode;
 import org.redisson.api.NameMapper;
 import org.redisson.config.Config;
 import org.redisson.config.SslProvider;
+import org.redisson.config.SslVerificationMode;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
 
 import java.net.URL;
@@ -84,6 +85,14 @@ public class RedisProperties extends Config {
     private Integer retryInterval = 1500;
 
     /**
+     * Delay strategy for a new attempt to send a command.
+     * When set it takes precedence over <code>retryInterval</code>.
+     * When not set, a constant delay of <code>retryInterval</code> is used.
+     */
+    @NestedConfigurationProperty
+    private RetryDelayProperties retryDelay;
+
+    /**
      * Subscriptions per Redis connection limit
      */
     private Integer subscriptionsPerConnection = 5;
@@ -106,6 +115,13 @@ public class RedisProperties extends Config {
      * Default is <code>true</code>
      */
     private Boolean sslEnableEndpointIdentification = true;
+
+    /**
+     * SSL verification mode: STRICT, CA_ONLY or NONE.
+     * When set it takes precedence over <code>sslEnableEndpointIdentification</code>
+     * (true maps to STRICT, false maps to NONE).
+     */
+    private SslVerificationMode sslVerificationMode;
 
     /**
      * Defines SSL provider used to handle SSL connections.
