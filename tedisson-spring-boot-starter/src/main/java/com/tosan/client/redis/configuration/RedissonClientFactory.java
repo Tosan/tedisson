@@ -173,7 +173,7 @@ public class RedissonClientFactory {
 
     private SslVerificationMode resolveSslVerificationMode(RedisProperties redis) {
         SslVerificationMode mode = redis.getSslVerificationMode();
-        if (mode != null && mode != SslVerificationMode.STRICT) {
+        if (redis.isSslVerificationModeExplicit() && mode != null) {
             return mode;
         }
         return Boolean.FALSE.equals(redis.getSslEnableEndpointIdentification())

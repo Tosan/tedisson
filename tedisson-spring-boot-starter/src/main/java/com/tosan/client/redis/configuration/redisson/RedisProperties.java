@@ -2,9 +2,12 @@ package com.tosan.client.redis.configuration.redisson;
 
 import com.tosan.client.redis.configuration.stream.StreamProperties;
 import com.tosan.client.redis.enumuration.RedisConnectionType;
+import lombok.AccessLevel;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import lombok.Setter;
 import org.redisson.config.Config;
+import org.redisson.config.SslVerificationMode;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
 
 /**
@@ -99,6 +102,8 @@ public class RedisProperties extends Config {
      */
     private Boolean sslEnableEndpointIdentification = true;
 
+    @Setter(AccessLevel.NONE)
+    private boolean sslVerificationModeExplicit;
     /**
      * Defines PING command sending interval per connection to Redis.
      * <code>0</code> means disable.
@@ -107,47 +112,47 @@ public class RedisProperties extends Config {
      * Time in milliseconds
      */
     private Integer pingConnectionInterval = 10000;
-
     /**
      * Enables TCP keepAlive for connection
      * <p>
      * Default is <code>false</code>
      */
     private Boolean keepAlive = false;
-
     /**
      * Stream properties
      */
     @NestedConfigurationProperty
     private StreamProperties stream;
-
     /**
      * Sentinel servers properties
      */
     @NestedConfigurationProperty
     private SentinelServersProperties sentinelServers;
-
     /**
      * Master slave servers properties
      */
     @NestedConfigurationProperty
     private MasterSlaveServersProperties masterSlaveServers;
-
     /**
      * Single server properties
      */
     @NestedConfigurationProperty
     private SingleServerProperties singleServer;
-
     /**
      * cluster servers properties
      */
     @NestedConfigurationProperty
     private ClusterServersProperties clusterServers;
-
     /**
      * Replicated servers properties
      */
     @NestedConfigurationProperty
     private ReplicatedServersProperties replicatedServers;
+
+    @Override
+    public RedisProperties setSslVerificationMode(SslVerificationMode sslVerificationMode) {
+        super.setSslVerificationMode(sslVerificationMode);
+        this.sslVerificationModeExplicit = true;
+        return this;
+    }
 }
