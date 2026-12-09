@@ -8,9 +8,16 @@ logging:
 tedisson:
   local:
     cache-provider: caffeine
+  redis-client-type: redisson
   redis:
+    retry-delay:
+      type: full_jitter
+      base-delay: 500ms
+      max-delay: 1s
     connection-type: single_node
     enabled: false
+    transport-mode: nio
+    client-name: tedisson-sample
     username: default
     password:
     single-server:
@@ -24,7 +31,6 @@ tedisson:
         core-pool-size: 10
         queue-capacity: 10
         max-pool-size: 20
-  redis-client-type: lettuce
 
 spring:
   data:
