@@ -2,23 +2,20 @@ package com.tosan.client.redis.configuration.redisson;
 
 import com.tosan.client.redis.configuration.stream.StreamProperties;
 import com.tosan.client.redis.enumuration.RedisConnectionType;
-import lombok.AllArgsConstructor;
+import lombok.AccessLevel;
+import lombok.Data;
 import lombok.EqualsAndHashCode;
-import lombok.Getter;
+import lombok.Setter;
 import org.redisson.config.Config;
-import org.redisson.config.NameMapper;
-import org.redisson.config.SslProvider;
+import org.redisson.config.SslVerificationMode;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
-
-import java.net.URL;
 
 /**
  * @author R.Mehri
  * @since 5/30/2023
  */
 @EqualsAndHashCode(callSuper = true)
-@Getter
-@AllArgsConstructor
+@Data
 public class RedisProperties extends Config {
 
     /**
@@ -34,20 +31,6 @@ public class RedisProperties extends Config {
      * Default is <code>SINGLE_NODE</code>
      */
     private RedisConnectionType connectionType = RedisConnectionType.SINGLE_NODE;
-
-    /**
-     * Username for Redis authentication. Should be null if not needed
-     * <p>
-     * Default is <code>null</code>
-     * <p>
-     * Requires Redis 6.0+
-     */
-    private String username;
-
-    /**
-     * Password for Redis authentication. Should be null if not needed
-     */
-    private String password;
 
     /**
      * If a pooled connection is not used for a specified <code>timeout</code> period
@@ -86,6 +69,14 @@ public class RedisProperties extends Config {
     private Integer retryInterval = 1500;
 
     /**
+     * Delay strategy for a new attempt to send a command.
+     * When set it takes precedence over <code>retryInterval</code>.
+     * When not set, a constant delay of <code>retryInterval</code> is used.
+     */
+    @NestedConfigurationProperty
+    private RetryDelayProperties retryDelay;
+
+    /**
      * Subscriptions per Redis connection limit
      */
     private Integer subscriptionsPerConnection = 5;
@@ -103,57 +94,16 @@ public class RedisProperties extends Config {
     private Boolean sslEnable = false;
 
     /**
-     * Enables SSL endpoint identification.
+     * Deprecated, use <code>ssl-verification-mode</code> instead.
+     * Enables SSL endpoint identification (true maps to STRICT, false maps to NONE).
+     * Only used when <code>ssl-verification-mode</code> is not set.
      * <p>
      * Default is <code>true</code>
      */
     private Boolean sslEnableEndpointIdentification = true;
 
-    /**
-     * Defines SSL provider used to handle SSL connections.
-     * <p>
-     * Default is <code>JDK</code>
-     */
-    private SslProvider sslProvider = SslProvider.JDK;
-
-    /**
-     * Defines path to SSL truststore
-     * <p>
-     * Default is <code>null</code>
-     */
-    private URL sslTruststore;
-
-    /**
-     * Defines password for SSL truststore.
-     * SSL truststore is read on each new connection creation and can be dynamically reloaded.
-     * <p>
-     * Default is <code>null</code>
-     */
-    private String sslTruststorePassword;
-
-    /**
-     * Defines path to SSL keystore.
-     * SSL keystore is read on each new connection creation and can be dynamically reloaded.
-     * <p>
-     * Default is <code>null</code>
-     */
-    private URL sslKeystore;
-
-    /**
-     * Defines password for SSL keystore
-     * <p>
-     * Default is <code>null</code>
-     */
-    private String sslKeystorePassword;
-
-    /**
-     * Defines SSL protocols.
-     * Example values: TLSv1.3, TLSv1.2, TLSv1.1, TLSv1
-     * <p>
-     * Default is <code>null</code>
-     */
-    private String[] sslProtocols;
-
+    @Setter(AccessLevel.NONE)
+    private boolean sslVerificationModeExplicit;
     /**
      * Defines PING command sending interval per connection to Redis.
      * <code>0</code> means disable.
@@ -162,67 +112,47 @@ public class RedisProperties extends Config {
      * Time in milliseconds
      */
     private Integer pingConnectionInterval = 10000;
-
     /**
      * Enables TCP keepAlive for connection
      * <p>
      * Default is <code>false</code>
      */
     private Boolean keepAlive = false;
-
-    /**
-     * Enables TCP noDelay for connection
-     * <p>
-     * Default is <code>true</code>
-     */
-    private Boolean tcpNoDelay = true;
-
-    /**
-     * Defines Name mapper which maps Redisson object name.
-     * Applied to all Redisson objects.
-     */
-    private NameMapper nameMapper;
-
-    /**
-     * Defines SSL ciphers.
-     * <p>
-     * Default is <code>null</code>
-     */
-    private String[] sslCiphers = null;
-
     /**
      * Stream properties
      */
     @NestedConfigurationProperty
     private StreamProperties stream;
-
     /**
      * Sentinel servers properties
      */
     @NestedConfigurationProperty
     private SentinelServersProperties sentinelServers;
-
     /**
      * Master slave servers properties
      */
     @NestedConfigurationProperty
     private MasterSlaveServersProperties masterSlaveServers;
-
     /**
      * Single server properties
      */
     @NestedConfigurationProperty
     private SingleServerProperties singleServer;
-
     /**
      * cluster servers properties
      */
     @NestedConfigurationProperty
     private ClusterServersProperties clusterServers;
-
     /**
      * Replicated servers properties
      */
     @NestedConfigurationProperty
     private ReplicatedServersProperties replicatedServers;
+
+    @Override
+    public RedisProperties setSslVerificationMode(SslVerificationMode sslVerificationMode) {
+        super.setSslVerificationMode(sslVerificationMode);
+        this.sslVerificationModeExplicit = true;
+        return this;
+    }
 }
